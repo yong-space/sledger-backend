@@ -26,9 +26,10 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
+import java.util.TreeMap;
 
 @Slf4j
 public class UobImporter implements Importer {
@@ -38,7 +39,7 @@ public class UobImporter implements Importer {
     public List<Transaction> process(
         Account account, InputStream inputStream, List<Template> templates
     ) {
-        Map<Integer, List<Object>> data = parseExcel(inputStream);
+        NavigableMap<Integer, List<Object>> data = parseExcel(inputStream);
 
         int accountRow = findRow(data, "Account Number:");
         int headerRow = findRow(data, "Transaction Date");
@@ -66,8 +67,9 @@ public class UobImporter implements Importer {
             .findFirst().orElse(-1);
     }
 
-    private Map<Integer, List<Object>> parseExcel(InputStream inputStream) {
-        Map<Integer, List<Object>> data = new HashMap<>();
+    // Sorted by row number; POI skips missing rows, so indices can have gaps
+    private NavigableMap<Integer, List<Object>> parseExcel(InputStream inputStream) {
+        NavigableMap<Integer, List<Object>> data = new TreeMap<>();
 
         try (HSSFWorkbook workbook = new HSSFWorkbook(inputStream)) {
             HSSFSheet sheet = workbook.getSheetAt(0);
@@ -86,19 +88,14 @@ public class UobImporter implements Importer {
         return data;
     }
 
-    private List<Transaction> processCash(Map<Integer, List<Object>> data, Account account, List<Template> templates, int headerRow) {
+    private List<Transaction> processCash(NavigableMap<Integer, List<Object>> data, Account account, List<Template> templates, int headerRow) {
         List<Transaction> output = new ArrayList<>();
 
-        for (int i = headerRow + 1; i < data.size(); i++) {
-            List<Object> dataRow = data.get(i);
-            if (dataRow == null || dataRow.isEmpty()) {
+        for (List<Object> dataRow : data.tailMap(headerRow, false).values()) {
+            if (dataRow.isEmpty() || !hasText(dataRow.getFirst().toString())) {
                 continue;
             }
-            String dateContents = dataRow.getFirst().toString();
-            if (!hasText(dateContents)) {
-                continue;
-            }
-            Instant date = LocalDate.parse(dateContents, dateFormat)
+            Instant date = LocalDate.parse(dataRow.getFirst().toString(), dateFormat)
                 .atStartOfDay(ZoneOffset.UTC).toInstant();
             String remarks = dataRow.get(1).toString().trim();
             BigDecimal debit = parseDecimal(dataRow.get(2).toString());
@@ -118,14 +115,13 @@ public class UobImporter implements Importer {
     }
 
     private List<Transaction> processCredit(
-        Map<Integer, List<Object>> data, Account account, List<Template> templates, int headerRow
+        NavigableMap<Integer, List<Object>> data, Account account, List<Template> templates, int headerRow
     ) {
         List<Transaction> output = new ArrayList<>();
 
-        for (int i = headerRow + 1; i < data.size(); i++) {
-            List<Object> dataRow = data.get(i);
-            // skips the "Previous Balance" row, which has no dates
-            if (dataRow == null || dataRow.size() < 7 || !hasText(dataRow.getFirst().toString())) {
+        for (List<Object> dataRow : data.tailMap(headerRow, false).values()) {
+            // skips the "Previous Balance" row, which has no dates, and short footer rows
+            if (dataRow.size() < 7 || !hasText(dataRow.getFirst().toString())) {
                 continue;
             }
             LocalDate localDate = LocalDate.parse(dataRow.getFirst().toString(), dateFormat);

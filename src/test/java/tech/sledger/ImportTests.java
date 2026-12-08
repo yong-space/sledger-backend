@@ -4,6 +4,9 @@ import static org.hamcrest.Matchers.iterableWithSize;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import jakarta.annotation.PostConstruct;
+import org.apache.poi.hssf.usermodel.HSSFSheet;
+import org.apache.poi.hssf.usermodel.HSSFWorkbook;
+import org.apache.poi.ss.usermodel.Row;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,6 +36,7 @@ import tech.sledger.service.AccountIssuerService;
 import tech.sledger.service.AccountService;
 import tech.sledger.service.TemplateService;
 import tech.sledger.service.UserService;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.List;
 
@@ -190,6 +194,24 @@ public class ImportTests {
         Template template3 = Template.builder()
             .id(3L).reference("shopee singapore").remarks("Shopee").category("Shopping").subCategory("Online").build();
         templateService.add(user, List.of(template1, template2, template3));
+    }
+
+    // Builds a UOB-style .xls in memory: a null row leaves a gap in row numbers, an empty row has no cells
+    private MockMultipartFile uobXls(String[]... rows) throws IOException {
+        try (HSSFWorkbook workbook = new HSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            HSSFSheet sheet = workbook.createSheet();
+            for (int i = 0; i < rows.length; i++) {
+                if (rows[i] == null) {
+                    continue;
+                }
+                Row row = sheet.createRow(i);
+                for (int j = 0; j < rows[i].length; j++) {
+                    row.createCell(j).setCellValue(rows[i][j]);
+                }
+            }
+            workbook.write(out);
+            return new MockMultipartFile("file", "generated.xls", MediaType.MULTIPART_FORM_DATA_VALUE, out.toByteArray());
+        }
     }
 
     private MockMultipartFile mockFile(String filename) throws IOException {
@@ -415,6 +437,74 @@ public class ImportTests {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.[0].amount").value("100.0"))
             .andExpect(jsonPath("$.[0].billingMonth").value("2023-04-01T00:00:00Z"));
+    }
+
+    @Test
+    @WithUserDetails("basic-user@company.com")
+    public void uobInvalidStructure() throws Exception {
+        String[] header = { "Transaction Date", "Transaction Description", "Withdrawal", "Deposit", "Available Balance" };
+        List<MockMultipartFile> files = List.of(
+            // No account number row; the empty row must be skipped while searching for labels
+            uobXls(new String[] { "Statement" }, new String[0], header),
+            // No transaction header row
+            uobXls(new String[] { "Account Number:", "1234567890" }),
+            // Account number label without a value
+            uobXls(new String[] { "Account Number:" }, header)
+        );
+        for (MockMultipartFile file : files) {
+            var request = MockMvcRequestBuilders
+                .multipart("/api/import")
+                .part(new MockPart("accountId", String.valueOf(uobCashAccountId).getBytes()))
+                .file(file);
+            mvc.perform(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("Invalid import file"));
+        }
+    }
+
+    @Test
+    @WithUserDetails("basic-user@company.com")
+    public void uobCashIrregularRows() throws Exception {
+        var request = MockMvcRequestBuilders
+            .multipart("/api/import")
+            .part(new MockPart("accountId", String.valueOf(uobCashAccountId).getBytes()))
+            .file(uobXls(
+                new String[] { "Account Number:", "1234567890" },
+                new String[] { "Transaction Date", "Transaction Description", "Withdrawal", "Deposit", "Available Balance" },
+                new String[] { "18 May 2023", "First", "0", "200", "200" },
+                new String[0],
+                new String[] { "", "", "", "", "" },
+                null,
+                // Last row comes after a gap in row numbers and must not be dropped
+                new String[] { "20 May 2023", "Last", "10", "0", "190" }
+            ));
+        mvc.perform(request)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$", iterableWithSize(2)))
+            .andExpect(jsonPath("$.[?(@.remarks == 'First')]").exists())
+            .andExpect(jsonPath("$.[?(@.remarks == 'Last')]").exists());
+    }
+
+    @Test
+    @WithUserDetails("basic-user@company.com")
+    public void uobCreditIrregularRows() throws Exception {
+        var request = MockMvcRequestBuilders
+            .multipart("/api/import")
+            .part(new MockPart("accountId", String.valueOf(uobCreditAccountId).getBytes()))
+            .file(uobXls(
+                new String[] { "Account Number:", "1111222233334444" },
+                new String[] { "Transaction Date", "Posting Date", "Description", "Foreign Currency Type",
+                    "Transaction Amount(Foreign)", "Local Currency Type", "Transaction Amount(Local)" },
+                new String[] { "", "", "Previous Balance", "", "", "", "1234.56" },
+                new String[] { "End of statement" },
+                null,
+                // Last row comes after a gap in row numbers and must not be dropped
+                new String[] { "29 Apr 2023", "29 Apr 2023", "Purchase", "", "", "SGD", "50" }
+            ));
+        mvc.perform(request)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$", iterableWithSize(1)))
+            .andExpect(jsonPath("$.[0].remarks").value("Purchase"));
     }
 
     @Test
