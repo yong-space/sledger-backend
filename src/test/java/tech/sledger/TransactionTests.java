@@ -609,4 +609,32 @@ public class TransactionTests extends BaseTest {
             .andExpect(jsonPath("$.[?(@.remarks == 'AllAfter')]").exists())
             .andExpect(jsonPath("$.[?(@.remarks == 'AllBefore')]").doesNotExist());
     }
+
+    @Test
+    @Order(18)
+    @WithUserDetails("basic-user@company.com")
+    public void addTxWithTimeSequencesAfterSameDayTx() throws Exception {
+        // Regression: adding a tx whose date carries a time component must still see earlier
+        // same-day transactions, otherwise it is reset to midnight, collides with them, and
+        // the balance pass excludes the earlier transaction from its epoch.
+        AccountIssuer issuer = new AccountIssuer();
+        issuer.setName("same-day-issuer");
+        issuer = accountIssuerService.add(issuer);
+        User user = userService.get("basic-user@company.com");
+        long accountId = accountService.add(CashAccount.builder()
+            .issuer(issuer).name("Same Day").owner(user)
+            .multiCurrency(false).type(AccountType.Cash).build()).getId();
+
+        Map<String, Object> first = Map.of("@type", "cash", "date", date("2020-05-01"),
+            "accountId", accountId, "amount", 10, "remarks", "First");
+        mvc.perform(request(POST, "/api/transaction", List.of(first)))
+            .andExpect(status().isOk());
+
+        Map<String, Object> second = Map.of("@type", "cash", "date", "2020-05-01T00:00:05Z",
+            "accountId", accountId, "amount", 5, "remarks", "Second");
+        mvc.perform(request(POST, "/api/transaction", List.of(second)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.[0].date").value("2020-05-01T00:00:01Z"))
+            .andExpect(jsonPath("$.[0].balance").value(BigDecimal.valueOf(15)));
+    }
 }

@@ -90,8 +90,10 @@ public class TransactionService {
     private <T extends Transaction> List<T> processDates(List<T> transactions, long idEpoch) {
         long accountId = transactions.getFirst().getAccountId();
 
+        // Start from the beginning of the earliest day: incoming dates may carry a time component,
+        // and earlier same-day transactions must still be seen so the new ones sequence after them
         Instant rangeAfter = transactions.stream().min(comparing(Transaction::getDate))
-            .map(t -> t.getDate().minus(1, ChronoUnit.MILLIS)).orElseThrow();
+            .map(t -> t.getDate().truncatedTo(ChronoUnit.DAYS).minus(1, ChronoUnit.MILLIS)).orElseThrow();
         Instant rangeBefore = transactions.stream().max(comparing(Transaction::getDate))
             .map(t -> t.getDate().plus(1, ChronoUnit.DAYS)).orElseThrow();
 
