@@ -66,8 +66,9 @@ public class CitiImporter implements Importer {
 
     private String cleanRemarks(String raw) {
         return raw
+            .replaceFirst("(?i)\\s*X{4}-X{4}-X{4}-.*$", "")
             .replaceAll("\\s{2,}", " ")
-            .replaceFirst("(?i)(\\s?singapore)*[0-9\\s]*sgp?$", "")
+            .replaceFirst("(?i)(\\s?singapore|\\s+sg)*[0-9\\s]*sgp?$", "")
             .trim();
     }
 }

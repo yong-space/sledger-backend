@@ -187,7 +187,9 @@ public class ImportTests {
             .id(1L).reference("shop").remarks("Stuff").category("Gifts").subCategory("Shopping").build();
         Template template2 = Template.builder()
             .id(2L).reference("credit card bill").remarks("Credit Card Bill").category("Credit Card Bill").subCategory("Credit Card Bill").build();
-        templateService.add(user, List.of(template1, template2));
+        Template template3 = Template.builder()
+            .id(3L).reference("shopee singapore").remarks("Shopee").category("Shopping").subCategory("Online").build();
+        templateService.add(user, List.of(template1, template2, template3));
     }
 
     private MockMultipartFile mockFile(String filename) throws IOException {
@@ -443,9 +445,16 @@ public class ImportTests {
             .file(mockFile("citi.csv"));
         mvc.perform(request)
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$", iterableWithSize(23)))
+            .andExpect(jsonPath("$", iterableWithSize(26)))
             .andExpect(jsonPath("$.[?(@.remarks == 'Lazada')]").exists())
-            .andExpect(jsonPath("$.[?(@.remarks == 'Kopitiam Fp App Paymen')]").exists());
+            .andExpect(jsonPath("$.[?(@.remarks == 'Kopitiam Fp App Paymen')]").exists())
+            // Longest matching template reference wins over a shorter one it contains
+            .andExpect(jsonPath("$.[?(@.remarks == 'Shopee')]").exists())
+            .andExpect(jsonPath("$.[?(@.remarks == 'Stuff')]").doesNotExist())
+            // Masked card number suffix is stripped
+            .andExpect(jsonPath("$.[?(@.remarks == 'Gunungmas Pte. Ltd.')]").exists())
+            .andExpect(jsonPath("$.[?(@.remarks == 'Sp 68 Chicken')]").exists())
+            .andExpect(jsonPath("$.[?(@.remarks =~ /.*Xxxx.*/)]").doesNotExist());
 
         request = MockMvcRequestBuilders
             .multipart("/api/import")

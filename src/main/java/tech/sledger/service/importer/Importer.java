@@ -10,6 +10,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Comparator;
 import java.util.List;
 
 public interface Importer {
@@ -21,9 +22,11 @@ public interface Importer {
 
     default Template matchTemplate(String remarks, List<Template> templates) {
         String remarksLower = remarks.toLowerCase();
+        // Longest reference wins, so specific templates beat generic ones they contain
         return templates.stream()
             .filter(t -> remarksLower.contains(t.getReference()))
-            .findFirst().orElse(
+            .max(Comparator.comparingInt(t -> t.getReference().length()))
+            .orElse(
                 Template.builder()
                     .remarks(toProperCase(remarks))
                     .category("")
