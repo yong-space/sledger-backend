@@ -535,7 +535,7 @@ public class ImportTests {
             .file(mockFile("citi.csv"));
         mvc.perform(request)
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$", iterableWithSize(26)))
+            .andExpect(jsonPath("$", iterableWithSize(29)))
             .andExpect(jsonPath("$.[?(@.remarks == 'Lazada')]").exists())
             .andExpect(jsonPath("$.[?(@.remarks == 'Kopitiam Fp App Paymen')]").exists())
             // Longest matching template reference wins over a shorter one it contains
@@ -544,7 +544,11 @@ public class ImportTests {
             // Masked card number suffix is stripped
             .andExpect(jsonPath("$.[?(@.remarks == 'Gunungmas Pte. Ltd.')]").exists())
             .andExpect(jsonPath("$.[?(@.remarks == 'Sp 68 Chicken')]").exists())
-            .andExpect(jsonPath("$.[?(@.remarks =~ /.*Xxxx.*/)]").doesNotExist());
+            .andExpect(jsonPath("$.[?(@.remarks =~ /.*Xxxx.*/)]").doesNotExist())
+            // A single-letter suffix after an apostrophe stays lowercase; longer words keep their capital
+            .andExpect(jsonPath("$.[?(@.remarks == \"Duke's Bakery\")]").exists())
+            .andExpect(jsonPath("$.[?(@.remarks == \"Stuff'd\")]").exists())
+            .andExpect(jsonPath("$.[?(@.remarks == \"L'Occitane\")]").exists());
 
         request = MockMvcRequestBuilders
             .multipart("/api/import")

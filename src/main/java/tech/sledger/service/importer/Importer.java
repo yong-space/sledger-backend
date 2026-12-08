@@ -12,6 +12,7 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.Comparator;
 import java.util.List;
+import java.util.regex.Pattern;
 
 public interface Importer {
     default BigDecimal parseDecimal(String input) {
@@ -63,7 +64,11 @@ public interface Importer {
             sb.append(c);
             capNext = ACTIONABLE_DELIMITERS.indexOf(c) >= 0;
         }
-        return sb.toString();
+        // A single letter ending a word after an apostrophe is a suffix (Duke's, Stuff'd, Don't),
+        // while longer words keep their capital (L'Occitane, D'Azur)
+        return Pattern.compile("(?<=\\p{L})'(\\p{Lu})(?!\\p{L})")
+            .matcher(sb)
+            .replaceAll(m -> "'" + m.group(1).toLowerCase());
     }
 
     List<Transaction> process(
