@@ -54,7 +54,9 @@ public class AccountTests extends BaseTest {
                 "issuerId", accountIssuer.getId(),
                 "ordinaryRatio", 0.5677,
                 "specialRatio", 0.1891,
-                "medisaveRatio", 0.2432
+                "medisaveRatio", 0.2432,
+                "basicHealthcareSum", 1234.56,
+                "fullRetirementSum", 5432.17
             ))
         );
     }
@@ -70,6 +72,10 @@ public class AccountTests extends BaseTest {
                 .andReturn();
             account.put("id", JsonPath.read(result.getResponse().getContentAsString(), "$.id"));
         }
+        String cpfId = newAccounts.get(3).get("id").toString();
+        mvc.perform(get("/api/account"))
+            .andExpect(jsonPath("$.[?(@.id == " + cpfId + ")].basicHealthcareSum").value(1234.56))
+            .andExpect(jsonPath("$.[?(@.id == " + cpfId + ")].fullRetirementSum").value(5432.17));
 
         mvc.perform(get("/api/account"))
             .andExpect(status().isOk())
@@ -99,6 +105,28 @@ public class AccountTests extends BaseTest {
     @Test
     @Order(4)
     @WithUserDetails("basic-user@company.com")
+    public void limitsAreOptional() throws Exception {
+        Map<String, Object> cpf = new HashMap<>(newAccounts.get(3));
+        cpf.remove("basicHealthcareSum");
+        cpf.remove("fullRetirementSum");
+        mvc.perform(request(PUT, "/api/account/" + cpf.get("id"), cpf))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.basicHealthcareSum").doesNotExist())
+            .andExpect(jsonPath("$.fullRetirementSum").doesNotExist());
+
+        cpf.put("basicHealthcareSum", 1234.57);
+        cpf.put("fullRetirementSum", 5432.18);
+        mvc.perform(request(PUT, "/api/account/" + cpf.get("id"), cpf))
+            .andExpect(status().isOk());
+        String cpfPath = "$.[?(@.id == " + cpf.get("id") + ")]";
+        mvc.perform(get("/api/account"))
+            .andExpect(jsonPath(cpfPath + ".basicHealthcareSum").value(1234.57))
+            .andExpect(jsonPath(cpfPath + ".fullRetirementSum").value(5432.18));
+    }
+
+    @Test
+    @Order(5)
+    @WithUserDetails("basic-user@company.com")
     public void updateAccounts() throws Exception {
         for (Map<String, Object> account : newAccounts) {
             mvc.perform(put("/api/account/" + account.get("id") + "?visible=false"))
@@ -123,7 +151,7 @@ public class AccountTests extends BaseTest {
     }
 
     @Test
-    @Order(5)
+    @Order(6)
     @WithUserDetails("basic-user@company.com")
     public void badInput() throws Exception {
         Map<String, ?> badIssuerAccount = Map.of(
@@ -157,7 +185,7 @@ public class AccountTests extends BaseTest {
     }
 
     @Test
-    @Order(6)
+    @Order(7)
     @WithUserDetails("basic-user@company.com")
     public void deleteAccounts() throws Exception {
         for (Map<String, Object> account : newAccounts) {

@@ -25,6 +25,8 @@ public class AccountDTO {
     private BigDecimal specialRatio;
     @JsonSerialize(using = FullPrecisionSerializer.class)
     private BigDecimal medisaveRatio;
+    private BigDecimal basicHealthcareSum;
+    private BigDecimal fullRetirementSum;
     private BigDecimal ordinaryBalance;
     private BigDecimal specialBalance;
     private BigDecimal medisaveBalance;

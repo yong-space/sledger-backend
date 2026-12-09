@@ -21,4 +21,6 @@ public class CPFAccount extends Account {
     private BigDecimal specialRatio;
     @JsonSerialize(using = FullPrecisionSerializer.class)
     private BigDecimal medisaveRatio;
+    private BigDecimal basicHealthcareSum;
+    private BigDecimal fullRetirementSum;
 }

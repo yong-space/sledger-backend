@@ -72,6 +72,8 @@ public class AccountEndpoints {
                 .ordinaryRatio(newAccount.getOrdinaryRatio())
                 .specialRatio(newAccount.getSpecialRatio())
                 .medisaveRatio(newAccount.getMedisaveRatio())
+                .basicHealthcareSum(newAccount.getBasicHealthcareSum())
+                .fullRetirementSum(newAccount.getFullRetirementSum())
                 .build();
             default -> null;
         };
@@ -115,6 +117,8 @@ public class AccountEndpoints {
             cpfAccount.setOrdinaryRatio(editAccount.getOrdinaryRatio());
             cpfAccount.setSpecialRatio(editAccount.getSpecialRatio());
             cpfAccount.setMedisaveRatio(editAccount.getMedisaveRatio());
+            cpfAccount.setBasicHealthcareSum(editAccount.getBasicHealthcareSum());
+            cpfAccount.setFullRetirementSum(editAccount.getFullRetirementSum());
         }
         return accountService.edit(account);
     }

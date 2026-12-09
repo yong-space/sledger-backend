@@ -16,4 +16,6 @@ public class NewAccount {
     private BigDecimal ordinaryRatio;
     private BigDecimal specialRatio;
     private BigDecimal medisaveRatio;
+    private BigDecimal basicHealthcareSum;
+    private BigDecimal fullRetirementSum;
 }
