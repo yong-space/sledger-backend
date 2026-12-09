@@ -82,6 +82,23 @@ public class AccountTests extends BaseTest {
     @Test
     @Order(3)
     @WithUserDetails("basic-user@company.com")
+    public void ratiosKeepFullPrecision() throws Exception {
+        Map<String, Object> cpf = newAccounts.get(3);
+        String cpfPath = "$.[?(@.id == " + cpf.get("id") + ")]";
+        mvc.perform(get("/api/account"))
+            .andExpect(jsonPath(cpfPath + ".ordinaryRatio").value(0.5677))
+            .andExpect(jsonPath(cpfPath + ".specialRatio").value(0.1891))
+            .andExpect(jsonPath(cpfPath + ".medisaveRatio").value(0.2432));
+        mvc.perform(request(PUT, "/api/account/" + cpf.get("id"), cpf))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.ordinaryRatio").value(0.5677))
+            .andExpect(jsonPath("$.specialRatio").value(0.1891))
+            .andExpect(jsonPath("$.medisaveRatio").value(0.2432));
+    }
+
+    @Test
+    @Order(4)
+    @WithUserDetails("basic-user@company.com")
     public void updateAccounts() throws Exception {
         for (Map<String, Object> account : newAccounts) {
             mvc.perform(put("/api/account/" + account.get("id") + "?visible=false"))
@@ -106,7 +123,7 @@ public class AccountTests extends BaseTest {
     }
 
     @Test
-    @Order(4)
+    @Order(5)
     @WithUserDetails("basic-user@company.com")
     public void badInput() throws Exception {
         Map<String, ?> badIssuerAccount = Map.of(
@@ -140,7 +157,7 @@ public class AccountTests extends BaseTest {
     }
 
     @Test
-    @Order(5)
+    @Order(6)
     @WithUserDetails("basic-user@company.com")
     public void deleteAccounts() throws Exception {
         for (Map<String, Object> account : newAccounts) {

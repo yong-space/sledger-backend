@@ -34,6 +34,7 @@ public class AotHints implements RuntimeHintsRegistrar {
             CreateEmailOptions.class,
             CreateEmailResponse.class,
             AccountDTO.class,
+            FullPrecisionSerializer.class,
             CategoryInsight.class,
             CategorySuggestion.class,
             Insight.class,
