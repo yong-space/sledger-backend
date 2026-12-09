@@ -13,6 +13,7 @@ import org.springframework.data.mongodb.core.MongoOperations;
 import org.springframework.data.mongodb.core.aggregation.ConditionalOperators.Cond;
 import org.springframework.data.mongodb.core.aggregation.ConvertOperators;
 import org.springframework.data.mongodb.core.query.Criteria;
+import tech.sledger.model.dto.CpfBalances;
 import tech.sledger.model.dto.CreditCardStatement;
 import tech.sledger.model.dto.MonthlyBalance;
 import tech.sledger.model.tx.Transaction;
@@ -86,5 +87,21 @@ public class TransactionOpsRepoImpl implements TransactionOpsRepo {
                 .andExpression("$_id.accountId").as("accountId"),
             sort(ASC, "month", "accountId")
         ), Transaction.class, MonthlyBalance.class).getMappedResults();
+    }
+
+    // Sub-account balances from transactions strictly before a date, summed in the database
+    @Override
+    public CpfBalances getCpfBalances(long accountId, Instant before, Long excludeId) {
+        Criteria criteria = Criteria.where("accountId").is(accountId).and("date").lt(before);
+        if (excludeId != null) {
+            criteria = criteria.and("_id").ne(excludeId);
+        }
+        CpfBalances balances = mongoOps.aggregate(newAggregation(
+            match(criteria),
+            group()
+                .sum(ConvertOperators.valueOf("specialAmount").convertToDecimal()).as("specialBalance")
+                .sum(ConvertOperators.valueOf("medisaveAmount").convertToDecimal()).as("medisaveBalance")
+        ), Transaction.class, CpfBalances.class).getUniqueMappedResult();
+        return balances == null ? CpfBalances.EMPTY : balances;
     }
 }

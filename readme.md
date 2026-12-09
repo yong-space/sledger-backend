@@ -59,7 +59,7 @@ All endpoints are under `/api` and require a JWT Bearer token unless noted.
 |---|---|---|
 | Auth | `POST /register`, `GET /activate/{code}`, `POST /authenticate`, `GET /refresh-token` | Public (except refresh); first registered user becomes admin |
 | Profile | `PUT /profile`, `GET /profile/challenge` | |
-| Accounts | `GET/POST /account`, `PUT/DELETE /account/{id}`, `PUT /account/{id}/sort/{dir}` | |
+| Accounts | `GET/POST /account`, `PUT/DELETE /account/{id}`, `PUT /account/{id}/sort/{dir}`, `GET /account/{id}/cpf-allocation` | CPF allocation splits a contribution into OA/SA/MA, capped by the account's Basic Healthcare Sum and Full Retirement Sum (`?amount=&date=[&excludeId=]`) |
 | Issuers | `GET /account-issuer` | Managed via `POST/PUT/DELETE /admin/account-issuer` (`ROLE_ADMIN`) |
 | Transactions | `POST/PUT /transaction`, `PUT /transaction/bulk`, `DELETE /transaction/{ids}`, `GET /transaction/{accountId}` | |
 | Import | `POST /import` | Multipart statement upload |

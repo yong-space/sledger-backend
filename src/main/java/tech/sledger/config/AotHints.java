@@ -12,8 +12,9 @@ import org.springframework.aot.hint.RuntimeHintsRegistrar;
 import org.springframework.aot.hint.TypeReference;
 import tech.sledger.model.dto.AccountDTO;
 import tech.sledger.model.dto.CategoryInsight;
-import tech.sledger.model.dto.CpfAllocation;
 import tech.sledger.model.dto.CategorySuggestion;
+import tech.sledger.model.dto.CpfAllocation;
+import tech.sledger.model.dto.CpfBalances;
 import tech.sledger.model.dto.Insight;
 import tech.sledger.model.dto.MonthlyBalance;
 import tech.sledger.model.portfolio.EmailSnapshot;
@@ -38,6 +39,7 @@ public class AotHints implements RuntimeHintsRegistrar {
             FullPrecisionSerializer.class,
             CategoryInsight.class,
             CpfAllocation.class,
+            CpfBalances.class,
             CategorySuggestion.class,
             Insight.class,
             MonthlyBalance.class,

@@ -133,12 +133,13 @@ public class AccountEndpoints {
         Authentication auth,
         @PathVariable("accountId") long accountId,
         @RequestParam BigDecimal amount,
-        @RequestParam Instant date
+        @RequestParam Instant date,
+        @RequestParam(required = false) Long excludeId
     ) {
         if (!(userService.authorise(auth, accountId) instanceof CPFAccount cpfAccount)) {
             throw new ResponseStatusException(BAD_REQUEST, "Not a CPF account");
         }
-        return cpfAllocationService.allocate(cpfAccount, amount, date);
+        return cpfAllocationService.allocate(cpfAccount, amount, date, excludeId);
     }
 
     public enum SortDirection { up, down }

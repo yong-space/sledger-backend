@@ -27,6 +27,7 @@ public class CpfAllocationTests extends BaseTest {
     private static final String ALLOCATION_DATE = "2026-06-11";
     private static long cpfAccountId;
     private static long cashAccountId;
+    private static long issuerId;
     private static long nextTxId = 90001;
 
     @Autowired
@@ -38,6 +39,7 @@ public class CpfAllocationTests extends BaseTest {
         AccountIssuer issuer = new AccountIssuer();
         issuer.setName("cpf-allocation-issuer");
         issuer = accountIssuerService.add(issuer);
+        issuerId = issuer.getId();
         User user = userService.get("basic-user@company.com");
 
         cpfAccountId = accountService.add(CPFAccount.builder()
@@ -62,6 +64,8 @@ public class CpfAllocationTests extends BaseTest {
     @AfterAll
     public void cleanup() {
         txRepo.deleteAll(txRepo.findAllByAccountId(cpfAccountId));
+        accountRepo.deleteAllById(List.of(cpfAccountId, cashAccountId));
+        accountIssuerRepo.deleteById(issuerId);
     }
 
     @Test
@@ -126,6 +130,27 @@ public class CpfAllocationTests extends BaseTest {
     @Test
     @Order(9)
     @WithUserDetails("basic-user@company.com")
+    public void noRetirementSumSendsAllOverflowToSpecial() throws Exception {
+        scenario("1000.13", null, history("2026-05-13", "0", "1000.13"));
+        expect(allocate("2738"), "1554.37", "1183.63", "0");
+    }
+
+    @Test
+    @Order(10)
+    @WithUserDetails("basic-user@company.com")
+    public void editedContributionIgnoresItsOwnBalance() throws Exception {
+        CpfTransaction edited = history("2026-05-20", "0", "223.42");
+        scenario("1000.13", "99999.99", history("2026-05-13", "0", "776.71"), edited);
+        expect(mvc.perform(get("/api/account/" + cpfAccountId + "/cpf-allocation")
+                .param("amount", "2738")
+                .param("date", ALLOCATION_DATE + "T00:00:00Z")
+                .param("excludeId", String.valueOf(edited.getId()))),
+            "1554.37", "960.21", "223.42");
+    }
+
+    @Test
+    @Order(11)
+    @WithUserDetails("basic-user@company.com")
     public void rejectsNonCpfAccount() throws Exception {
         mvc.perform(get("/api/account/" + cashAccountId + "/cpf-allocation")
                 .param("amount", "2738").param("date", ALLOCATION_DATE + "T00:00:00Z"))
@@ -134,7 +159,7 @@ public class CpfAllocationTests extends BaseTest {
     }
 
     @Test
-    @Order(10)
+    @Order(12)
     @WithUserDetails("basic-user2@company.com")
     public void rejectsOtherUsersAccount() throws Exception {
         allocate("2738").andExpect(status().isUnauthorized());
