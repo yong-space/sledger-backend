@@ -21,11 +21,15 @@ import tech.sledger.model.account.CashAccount;
 import tech.sledger.model.account.CreditAccount;
 import tech.sledger.model.account.NewAccount;
 import tech.sledger.model.dto.AccountDTO;
+import tech.sledger.model.dto.CpfAllocation;
 import tech.sledger.model.user.User;
 import tech.sledger.service.AccountIssuerService;
 import tech.sledger.service.AccountService;
 import tech.sledger.service.CacheService;
+import tech.sledger.service.CpfAllocationService;
 import tech.sledger.service.UserService;
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
@@ -38,6 +42,7 @@ public class AccountEndpoints {
     private final AccountService accountService;
     private final UserService userService;
     private final CacheService cacheService;
+    private final CpfAllocationService cpfAllocationService;
 
     @PostMapping
     public Account addAccount(Authentication auth, @RequestBody NewAccount newAccount) {
@@ -121,6 +126,19 @@ public class AccountEndpoints {
             cpfAccount.setFullRetirementSum(editAccount.getFullRetirementSum());
         }
         return accountService.edit(account);
+    }
+
+    @GetMapping("/{accountId}/cpf-allocation")
+    public CpfAllocation cpfAllocation(
+        Authentication auth,
+        @PathVariable("accountId") long accountId,
+        @RequestParam BigDecimal amount,
+        @RequestParam Instant date
+    ) {
+        if (!(userService.authorise(auth, accountId) instanceof CPFAccount cpfAccount)) {
+            throw new ResponseStatusException(BAD_REQUEST, "Not a CPF account");
+        }
+        return cpfAllocationService.allocate(cpfAccount, amount, date);
     }
 
     public enum SortDirection { up, down }

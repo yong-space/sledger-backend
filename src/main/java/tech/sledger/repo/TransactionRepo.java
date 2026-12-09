@@ -11,6 +11,7 @@ public interface TransactionRepo extends MongoRepository<Transaction, Long>, Tra
     <T extends Transaction> T findFirstByOrderByIdDesc();
     <T extends Transaction> List<T> findAllByAccountId(long accountId);
     <T extends Transaction> List<T> findAllByAccountIdOrderByDate(long accountId);
+    <T extends Transaction> List<T> findAllByAccountIdAndDateBefore(long accountId, Instant date);
     @Query(value = "{ 'accountId': ?0, 'date': { $gte: ?1, $lte: ?2 } }", sort = "{ 'date': 1 }")
     <T extends Transaction> List<T> findAllByAccountIdAndDateBetweenOrderByDate(long accountId, Instant from, Instant to);
     @Query(value = "{ 'accountId': ?0, 'date': { $gte: ?1, $lte: ?2 } }", fields = "{ 'date': 1 }")
