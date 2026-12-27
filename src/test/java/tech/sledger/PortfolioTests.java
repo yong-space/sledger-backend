@@ -1,8 +1,11 @@
 package tech.sledger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -13,6 +16,10 @@ import org.jsoup.Jsoup;
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.security.test.context.support.WithUserDetails;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import tech.sledger.model.portfolio.PortfolioSnapshot;
@@ -23,11 +30,13 @@ import java.math.BigDecimal;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
+@ExtendWith(OutputCaptureExtension.class)
 public class PortfolioTests extends BaseTest {
     @MockitoBean
     PortfolioSnapshotRepo portfolioSnapshotRepo;
@@ -97,6 +106,63 @@ public class PortfolioTests extends BaseTest {
             .thenThrow(InterruptedException.class);
         mvc.perform(get("/api/portfolio/refresh"))
             .andExpect(status().isInternalServerError());
+    }
+
+    @Test
+    @WithUserDetails("basic-user2@company.com")
+    public void upstreamNotReadyIsPassedOn(CapturedOutput output) throws Exception {
+        mockUpstream(503, "{ \"detail\": \"IBKR data incomplete for ABC: closePrice\" }");
+
+        mvc.perform(get("/api/portfolio/email-snapshot"))
+            .andExpect(status().isServiceUnavailable())
+            .andExpect(jsonPath("$.detail").value("IBKR data incomplete for ABC: closePrice"));
+        assertTrue(output.getOut().contains("IBKR data incomplete for ABC: closePrice"));
+        verify(resendService, never()).send(any());
+    }
+
+    @Test
+    @WithUserDetails("basic-user2@company.com")
+    public void upstreamNotReadyWithoutDetail() throws Exception {
+        for (String body : new String[] { "<html>unavailable</html>", "{}", "" }) {
+            mockUpstream(503, body);
+            mvc.perform(get("/api/portfolio/email-snapshot"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.detail").value("Failed to fetch endpoint /positions/eod"));
+        }
+    }
+
+    @Test
+    @WithUserDetails("basic-user2@company.com")
+    public void upstreamErrorIsLoggedButNotExposed(CapturedOutput output) throws Exception {
+        mockUpstream(500, "{ \"detail\": \"Traceback KeyError ticker\" }");
+
+        mvc.perform(get("/api/portfolio/email-snapshot"))
+            .andExpect(status().isInternalServerError())
+            .andExpect(jsonPath("$.detail").value("Failed to fetch endpoint /positions/eod"));
+        assertTrue(output.getOut().contains("Traceback KeyError ticker"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    @WithUserDetails("basic-user2@company.com")
+    public void upstreamRequestsHaveATimeout() throws Exception {
+        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+            .thenThrow(new HttpTimeoutException("request timed out"));
+
+        mvc.perform(get("/api/portfolio/email-snapshot"))
+            .andExpect(status().isInternalServerError());
+        ArgumentCaptor<HttpRequest> request = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(httpClient).send(request.capture(), any(HttpResponse.BodyHandler.class));
+        assertTrue(request.getValue().timeout().isPresent());
+    }
+
+    @SuppressWarnings("unchecked")
+    private void mockUpstream(int status, String body) throws Exception {
+        HttpResponse<String> response = (HttpResponse<String>) mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(status);
+        when(response.body()).thenReturn(body);
+        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+            .thenReturn(response);
     }
 
     @Test

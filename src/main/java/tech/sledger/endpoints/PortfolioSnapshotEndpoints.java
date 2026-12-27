@@ -1,9 +1,12 @@
 package tech.sledger.endpoints;
 
 import static org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR;
+import static org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
+import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,6 +27,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -31,10 +35,14 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Objects;
 
+@Slf4j
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/api/portfolio")
 public class PortfolioSnapshotEndpoints {
+    // Allows for the portfolio service waiting up to 20s for IBKR data, on top of its other IBKR calls
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(60);
+
     @Value("${portfolio-endpoint:http://portfolio}")
     public String portfolioEndpoint;
     public final PortfolioSnapshotRepo portfolioSnapshotRepo;
@@ -135,14 +143,31 @@ public class PortfolioSnapshotEndpoints {
         try {
             HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(portfolioEndpoint + path))
+                .timeout(REQUEST_TIMEOUT)
                 .build();
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) {
-                throw new ResponseStatusException(INTERNAL_SERVER_ERROR, "Failed to fetch endpoint " + path);
+                log.error("Portfolio endpoint {} returned {}: {}", path, response.statusCode(), response.body());
+                throw upstreamError(path, response);
             }
             return mapper.readValue(response.body(), typeRef);
         } catch (IOException | InterruptedException e) {
-            throw new ResponseStatusException(INTERNAL_SERVER_ERROR, e.getMessage());
+            log.error("Portfolio endpoint {} failed", path, e);
+            throw new ResponseStatusException(INTERNAL_SERVER_ERROR, "Failed to fetch endpoint " + path + ": " + e);
         }
+    }
+
+    // A 503 explains which IBKR data is missing; other errors carry stack traces, which are only logged
+    private ResponseStatusException upstreamError(String path, HttpResponse<String> response) {
+        String message = "Failed to fetch endpoint " + path;
+        if (response.statusCode() != SERVICE_UNAVAILABLE.value()) {
+            return new ResponseStatusException(INTERNAL_SERVER_ERROR, message);
+        }
+        try {
+            message = mapper.readTree(response.body()).path("detail").asString(message);
+        } catch (JacksonException e) {
+            log.warn("Portfolio endpoint {} returned an unreadable error", path);
+        }
+        return new ResponseStatusException(SERVICE_UNAVAILABLE, message);
     }
 }
