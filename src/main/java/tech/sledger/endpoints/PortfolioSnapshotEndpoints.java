@@ -11,13 +11,16 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import tech.sledger.model.portfolio.EmailSnapshot;
+import tech.sledger.model.portfolio.PortfolioEmail;
 import tech.sledger.model.portfolio.PortfolioPosition;
 import tech.sledger.model.portfolio.PortfolioSnapshot;
 import tech.sledger.model.portfolio.PortfolioSummary;
 import tech.sledger.model.user.User;
+import tech.sledger.repo.PortfolioEmailRepo;
 import tech.sledger.repo.PortfolioSnapshotRepo;
 import tech.sledger.service.EmailService;
 import java.io.IOException;
@@ -31,7 +34,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Objects;
 
@@ -42,10 +44,12 @@ import java.util.Objects;
 public class PortfolioSnapshotEndpoints {
     // Allows for the portfolio service waiting up to 20s for IBKR data, on top of its other IBKR calls
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(60);
+    private static final String SESSION_DATE_HEADER = "X-Session-Date";
 
     @Value("${portfolio-endpoint:http://portfolio}")
     public String portfolioEndpoint;
     public final PortfolioSnapshotRepo portfolioSnapshotRepo;
+    public final PortfolioEmailRepo portfolioEmailRepo;
     public final ObjectMapper mapper;
     public final HttpClient httpClient;
     public final EmailService emailService;
@@ -80,18 +84,37 @@ public class PortfolioSnapshotEndpoints {
     }
 
     @GetMapping(value = "/email-snapshot", produces = "text/html")
-    public String emailSnapshot(Authentication auth) {
+    public String emailSnapshot(Authentication auth, @RequestParam(defaultValue = "false") boolean force) {
         User user = (User) auth.getPrincipal();
-        EmailSnapshot snapshotData = buildSnapshotData();
+        String path = "/positions/eod";
+        HttpResponse<String> response = fetch(path);
+        LocalDate session = response.headers().firstValue(SESSION_DATE_HEADER).map(LocalDate::parse).orElse(null);
+        // On a market holiday the latest session is one that was already emailed
+        if (session != null && !force && alreadyEmailed(user, session)) {
+            log.info("Portfolio snapshot skipped, session {} was already emailed", session);
+            return "Skipped: the " + session + " session was already emailed";
+        }
+
+        EmailSnapshot snapshotData = buildSnapshotData(parse(response, new TypeReference<>() {}));
         String content = emailService.compileTemplate("portfolio-snapshot", snapshotData);
-        String date = LocalDate.now(ZoneId.of("America/New_York"))
-            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd"));
+        if (session == null) {
+            log.warn("Portfolio endpoint {} did not say which session its data is for, assuming today", path);
+        }
+        LocalDate date = session == null ? LocalDate.now(ZoneId.of("America/New_York")) : session;
         emailService.sendEmail(user.getUsername(), user.getDisplayName(), "Portfolio Snapshot for " + date, content);
+        if (session != null) {
+            portfolioEmailRepo.save(new PortfolioEmail(user.getId(), session.toString()));
+        }
         return content;
     }
 
-    private EmailSnapshot buildSnapshotData() {
-        List<PortfolioPosition> positions = http("/positions/eod", new TypeReference<>() {});
+    private boolean alreadyEmailed(User user, LocalDate session) {
+        return portfolioEmailRepo.findById(user.getId())
+            .map(email -> !session.isAfter(LocalDate.parse(email.getSession())))
+            .orElse(false);
+    }
+
+    private EmailSnapshot buildSnapshotData(List<PortfolioPosition> positions) {
         positions.sort((a, b) -> {
             if ("CASH".equals(a.getTicker())) return 1;
             if ("CASH".equals(b.getTicker())) return -1;
@@ -140,6 +163,14 @@ public class PortfolioSnapshotEndpoints {
     }
 
     private <T> T http(String path, TypeReference<T> typeRef) {
+        return parse(fetch(path), typeRef);
+    }
+
+    private <T> T parse(HttpResponse<String> response, TypeReference<T> typeRef) {
+        return mapper.readValue(response.body(), typeRef);
+    }
+
+    private HttpResponse<String> fetch(String path) {
         try {
             HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(portfolioEndpoint + path))
@@ -150,7 +181,7 @@ public class PortfolioSnapshotEndpoints {
                 log.error("Portfolio endpoint {} returned {}: {}", path, response.statusCode(), response.body());
                 throw upstreamError(path, response);
             }
-            return mapper.readValue(response.body(), typeRef);
+            return response;
         } catch (IOException | InterruptedException e) {
             log.error("Portfolio endpoint {} failed", path, e);
             throw new ResponseStatusException(INTERNAL_SERVER_ERROR, "Failed to fetch endpoint " + path + ": " + e);

@@ -1,13 +1,17 @@
 package tech.sledger;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import com.resend.services.emails.model.CreateEmailOptions;
@@ -15,31 +19,41 @@ import com.resend.services.emails.model.CreateEmailResponse;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.data.mongodb.core.MongoOperations;
 import org.springframework.security.test.context.support.WithUserDetails;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.ResultActions;
 import tech.sledger.model.portfolio.PortfolioSnapshot;
 import tech.sledger.model.user.User;
 import tech.sledger.repo.PortfolioSnapshotRepo;
 import tech.sledger.service.ResendService;
 import java.math.BigDecimal;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @ExtendWith(OutputCaptureExtension.class)
 public class PortfolioTests extends BaseTest {
     @MockitoBean
     PortfolioSnapshotRepo portfolioSnapshotRepo;
+    @Autowired
+    MongoOperations mongoOps;
     @MockitoBean
     HttpClient httpClient;
     @MockitoBean
@@ -52,6 +66,11 @@ public class PortfolioTests extends BaseTest {
         .holdings(BigDecimal.valueOf(5_000))
         .time(Instant.now())
         .build();
+
+    @BeforeEach
+    public void clearSentEmails() {
+        mongoOps.dropCollection("portfolioEmail");
+    }
 
     @Test
     @WithUserDetails("basic-user@company.com")
@@ -156,6 +175,86 @@ public class PortfolioTests extends BaseTest {
         assertTrue(request.getValue().timeout().isPresent());
     }
 
+    @Test
+    @WithUserDetails("basic-user2@company.com")
+    public void emailIsSentOncePerSession() throws Exception {
+        when(resendService.send(any())).thenReturn(new CreateEmailResponse("abc"));
+
+        mockSession("2026-12-24");
+        requestEmail().andExpect(content().string(containsString("CASH")));
+        // Christmas Day: the latest session is still the 24th
+        requestEmail().andExpect(content().string("Skipped: the 2026-12-24 session was already emailed"));
+        mockSession("2026-12-28");
+        requestEmail();
+        mockSession("2026-12-24");
+        requestEmail().andExpect(content().string(containsString("Skipped")));
+
+        assertEquals(List.of("Portfolio Snapshot for 2026-12-24", "Portfolio Snapshot for 2026-12-28"), sentSubjects(2));
+    }
+
+    @Test
+    @WithUserDetails("basic-user2@company.com")
+    public void failedEmailCanBeRerunWithItsOwnDate() throws Exception {
+        mockSession("2026-12-24");
+        when(resendService.send(any())).thenThrow(new IllegalStateException("down"))
+            .thenReturn(new CreateEmailResponse("abc"));
+
+        assertThrows(Exception.class, this::requestEmail);
+        requestEmail().andExpect(content().string(containsString("CASH")));
+
+        assertEquals("Portfolio Snapshot for 2026-12-24", sentSubjects(2).getLast());
+    }
+
+    @Test
+    @WithUserDetails("basic-user2@company.com")
+    public void emailCanBeForced() throws Exception {
+        mockSession("2026-12-24");
+        when(resendService.send(any())).thenReturn(new CreateEmailResponse("abc"));
+
+        requestEmail();
+        mvc.perform(get("/api/portfolio/email-snapshot?force=true"))
+            .andExpect(content().string(containsString("CASH")));
+
+        assertEquals(2, sentSubjects(2).size());
+    }
+
+    @Test
+    @WithUserDetails("basic-user2@company.com")
+    public void emailWithoutSessionDateUsesToday() throws Exception {
+        mockSession(null);
+        when(resendService.send(any())).thenReturn(new CreateEmailResponse("abc"));
+
+        requestEmail();
+        requestEmail();
+
+        String today = LocalDate.now(ZoneId.of("America/New_York")).toString();
+        assertEquals("Portfolio Snapshot for " + today, sentSubjects(2).getLast());
+    }
+
+    private ResultActions requestEmail() throws Exception {
+        return mvc.perform(get("/api/portfolio/email-snapshot")).andExpect(status().isOk());
+    }
+
+    private List<String> sentSubjects(int count) {
+        ArgumentCaptor<CreateEmailOptions> emails = ArgumentCaptor.forClass(CreateEmailOptions.class);
+        verify(resendService, times(count)).send(emails.capture());
+        return emails.getAllValues().stream().map(CreateEmailOptions::getSubject).toList();
+    }
+
+    private static HttpHeaders sessionDate(String date) {
+        return HttpHeaders.of(date == null ? Map.of() : Map.of("X-Session-Date", List.of(date)), (_, _) -> true);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void mockSession(String date) throws Exception {
+        HttpResponse<String> response = (HttpResponse<String>) mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(200);
+        when(response.headers()).thenReturn(sessionDate(date));
+        when(response.body()).thenReturn("[{ \"ticker\": \"CASH\", \"name\": \"Cash\", \"mktValue\": 1 }]");
+        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+            .thenReturn(response);
+    }
+
     @SuppressWarnings("unchecked")
     private void mockUpstream(int status, String body) throws Exception {
         HttpResponse<String> response = (HttpResponse<String>) mock(HttpResponse.class);
@@ -178,6 +277,7 @@ public class PortfolioTests extends BaseTest {
             """;
         HttpResponse<String> response = (HttpResponse<String>) mock(HttpResponse.class);
         when(response.statusCode()).thenReturn(200);
+        when(response.headers()).thenReturn(sessionDate(null));
         when(response.body()).thenReturn(mockData);
         when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
             .thenReturn(response);
@@ -209,6 +309,7 @@ public class PortfolioTests extends BaseTest {
             """;
         HttpResponse<String> response = (HttpResponse<String>) mock(HttpResponse.class);
         when(response.statusCode()).thenReturn(200);
+        when(response.headers()).thenReturn(sessionDate(null));
         when(response.body()).thenReturn(mockData);
         when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
             .thenReturn(response);
@@ -238,6 +339,7 @@ public class PortfolioTests extends BaseTest {
             """;
         HttpResponse<String> response = (HttpResponse<String>) mock(HttpResponse.class);
         when(response.statusCode()).thenReturn(200);
+        when(response.headers()).thenReturn(sessionDate(null));
         when(response.body()).thenReturn(mockData);
         when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
             .thenReturn(response);
@@ -268,6 +370,7 @@ public class PortfolioTests extends BaseTest {
             """;
         HttpResponse<String> response = (HttpResponse<String>) mock(HttpResponse.class);
         when(response.statusCode()).thenReturn(200);
+        when(response.headers()).thenReturn(sessionDate(null));
         when(response.body()).thenReturn(mockData);
         when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
             .thenReturn(response);

@@ -66,7 +66,7 @@ All endpoints are under `/api` and require a JWT Bearer token unless noted.
 | Templates | `GET/POST/PUT /template`, `DELETE /template/{id}` | Auto-categorisation rules |
 | Suggestions | `GET /suggest/{remarks,code,company,categories}` | |
 | Dashboard | `GET /dash/insights`, `GET /dash/balance-history`, `GET /dash/credit-card-bills/{accountId}` | |
-| Portfolio | `GET /portfolio`, `GET /portfolio/refresh`, `GET /portfolio/email-snapshot` | Requires `ROLE_TRADING` |
+| Portfolio | `GET /portfolio`, `GET /portfolio/refresh`, `GET /portfolio/email-snapshot` | Requires `ROLE_TRADING`. Each trading session is emailed once, so market holidays are skipped; `?force=true` resends |
 
 ## Architecture
 
